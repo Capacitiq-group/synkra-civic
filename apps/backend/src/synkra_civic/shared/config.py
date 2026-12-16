@@ -15,7 +15,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     # --- Database (app connects as the non-superuser app role) ---
-    database_url: str = "postgresql+asyncpg://synkra_app:synkra_app@localhost:5432/synkra_civic"
+    # Default matches .env.example and the compose init script (synkra_dev).
+    database_url: str = "postgresql+asyncpg://synkra_app:synkra_dev@localhost:5432/synkra_civic"
 
     # --- Cache / queues ---
     redis_url: str = "redis://localhost:6379/0"
@@ -24,6 +25,13 @@ class Settings(BaseSettings):
     keycloak_url: str = "http://localhost:8080"
     keycloak_realm: str = "synkra-civic"
     keycloak_client_id: str = "civic-resident"
+    # Comma-separated allowlist of client IDs whose tokens this backend
+    # accepts (resident, staff and admin clients share the backend).
+    keycloak_audiences: str = "civic-resident,civic-staff,civic-admin"
+
+    @property
+    def accepted_audiences(self) -> tuple[str, ...]:
+        return tuple(a.strip() for a in self.keycloak_audiences.split(",") if a.strip())
 
     # --- Object storage (evidence attachments; MinIO in local dev) ---
     s3_endpoint: str = "http://localhost:9000"

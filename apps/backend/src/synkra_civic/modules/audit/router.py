@@ -8,6 +8,7 @@ import uuid
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
+from synkra_civic.modules.audit import service as audit_service
 from synkra_civic.modules.audit.models import AuditLog
 from synkra_civic.modules.tenancy.context import TenantContext, tenant_context
 from synkra_civic.shared.rbac import Action
@@ -49,6 +50,18 @@ async def list_audit(
     total_result = await ctx.session.execute(
         select(sa_func.count()).select_from(AuditLog)
     )
+
+    # Reading the audit trail is itself audited (caller, tenant, filters).
+    await audit_service.record(
+        ctx.session,
+        actor_type="user",
+        actor_id=str(ctx.principal.user.id),
+        action="audit.read",
+        resource_type="audit_log",
+        tenant_id=ctx.tenant.id,
+        metadata={"limit": limit, "offset": offset},
+    )
+    await ctx.session.commit()
 
     return {
         "items": [

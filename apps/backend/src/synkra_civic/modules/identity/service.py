@@ -30,13 +30,18 @@ def derive_user_type(claims: dict) -> str:
     return "resident" if azp == "civic-resident" else "staff"
 
 
-async def get_or_provision_user(session: AsyncSession, claims: dict) -> User:
-    """Fetch the user row by Keycloak subject, creating it on first sight."""
+async def get_or_provision_user(session: AsyncSession, claims: dict) -> tuple[User, bool]:
+    """Fetch the user row by Keycloak subject, creating it on first sight.
+
+    Returns (user, created). The caller owns provisioning persistence
+    (commit) and the platform-chain audit event — the tenant app role can
+    never write platform rows, so this service must not attempt it.
+    """
     subject: str = claims["sub"]
     result = await session.execute(select(User).where(User.keycloak_subject == subject))
     user = result.scalar_one_or_none()
     if user is not None:
-        return user
+        return user, False
 
     user = User(
         keycloak_subject=subject,
@@ -47,21 +52,7 @@ async def get_or_provision_user(session: AsyncSession, claims: dict) -> User:
     )
     session.add(user)
     await session.flush()
-
-    from synkra_civic.modules.audit import service as audit_service
-
-    await audit_service.record(
-        session,
-        actor_type="system",
-        actor_id=subject,
-        action="identity.user_provisioned",
-        resource_type="user",
-        resource_id=str(user.id),
-        tenant_id=None,
-        metadata={"user_type": user.user_type, "email": user.email},
-    )
-    await session.commit()  # provisioning is its own idempotent unit
-    return user
+    return user, True
 
 
 async def list_memberships(session: AsyncSession, user_id: uuid.UUID) -> list[TenantMembership]:

@@ -64,11 +64,18 @@ async def provision_tenant(
     principal: Principal = Depends(get_principal),
     session: AsyncSession = Depends(request_session),
 ) -> dict:
-    """Create a tenant, seed config v1 and the first municipal admin."""
+    """Create tenant + config v1 + first municipal admin, ATOMICALLY.
+
+    Every write — including all audit events (platform event and the new
+    tenant's own chain entries) — happens in ONE transaction on the
+    platform connection: a failure leaves no tenant and no audit row.
+    """
     if not _is_platform_admin(principal):
         raise HTTPException(status_code=403, detail="Platform admin required")
 
-    platform = await _platform_database(request)
+    platform: Database | None = getattr(request.app.state, "platform_database", None)
+    if platform is None:  # fail closed (defence in depth; router is unmounted anyway)
+        raise HTTPException(status_code=503, detail="Platform database not configured")
     ip = request.client.host if request.client else None
     user_agent = request.headers.get("user-agent")
 
@@ -79,80 +86,158 @@ async def provision_tenant(
         if exists:
             raise HTTPException(status_code=409, detail="Tenant slug already exists")
 
-        tenant_id = (
+        try:
+            # Platform scope: RLS permits platform-chain audit rows only with
+            # this transaction context (tenant sessions can never set it).
             await p.execute(
-                text(
-                    "INSERT INTO tenant (slug, name, status) "
-                    "VALUES (:slug, :name, 'active') RETURNING id"
-                ),
-                {"slug": body.slug, "name": body.name},
+                text("SELECT set_config('app.actor_scope', 'platform', true)")
             )
-        ).scalar_one()
-
-        await p.execute(
-            text("SELECT set_config('app.tenant_id', :tid, true)"), {"tid": str(tenant_id)}
-        )
-
-        await p.execute(
-            text(
-                "INSERT INTO municipality_config (tenant_id, version, config) "
-                "VALUES (:tenant_id, 1, CAST(:config AS jsonb))"
-            ),
-            {"tenant_id": tenant_id, "config": '{"services": [], "sla_days": 10}'},
-        )
-
-        user_result = await p.execute(
-            text('SELECT id FROM "user" WHERE keycloak_subject = :subject'),
-            {"subject": body.admin_keycloak_subject},
-        )
-        admin_id = user_result.scalar_one_or_none()
-        if admin_id is None:
-            admin_id = (
+            tenant_id = (
                 await p.execute(
                     text(
-                        'INSERT INTO "user" (keycloak_subject, user_type, email, display_name) '
-                        "VALUES (:subject, 'staff', :email, :name) RETURNING id"
+                        "INSERT INTO tenant (slug, name, status) "
+                        "VALUES (:slug, :name, 'active') RETURNING id"
                     ),
-                    {
-                        "subject": body.admin_keycloak_subject,
-                        "email": body.admin_email,
-                        "name": body.admin_display_name,
-                    },
+                    {"slug": body.slug, "name": body.name},
                 )
             ).scalar_one()
 
-        await p.execute(
-            text(
-                "INSERT INTO tenant_membership (user_id, tenant_id, status) "
-                "VALUES (:user_id, :tenant_id, 'active') ON CONFLICT DO NOTHING"
-            ),
-            {"user_id": admin_id, "tenant_id": tenant_id},
-        )
-        await p.execute(
-            text(
-                "INSERT INTO role_assignment (tenant_id, user_id, role, scope_type) "
-                "VALUES (:tenant_id, :user_id, 'municipal_admin', 'tenant') "
-                "ON CONFLICT DO NOTHING"
-            ),
-            {"tenant_id": tenant_id, "user_id": admin_id},
-        )
-        await p.commit()
+            # Tenant context for the new tenant's own chain events.
+            await p.execute(
+                text("SELECT set_config('app.tenant_id', :tid, true)"),
+                {"tid": str(tenant_id)},
+            )
 
-    # Audits: platform chain for the provisioning, tenant chains for config
-    # and the admin membership (best-effort on the request session).
-    await audit_service.record(
-        session,
-        actor_type="user",
-        actor_id=str(principal.user.id),
-        action="tenant.provisioned",
-        resource_type="tenant",
-        resource_id=str(tenant_id),
-        tenant_id=None,
-        metadata={"slug": body.slug, "name": body.name},
-        ip=ip,
-        user_agent=user_agent,
-    )
-    await session.commit()
+            config_id = (
+                await p.execute(
+                    text(
+                        "INSERT INTO municipality_config (tenant_id, version, config) "
+                        "VALUES (:tenant_id, 1, CAST(:config AS jsonb)) RETURNING id"
+                    ),
+                    {"tenant_id": tenant_id, "config": '{"services": [], "sla_days": 10}'},
+                )
+            ).scalar_one()
+            await audit_service.record(
+                p,
+                actor_type="user",
+                actor_id=str(principal.user.id),
+                action="config.created",
+                resource_type="municipality_config",
+                resource_id=str(config_id),
+                tenant_id=tenant_id,
+                metadata={"version": 1},
+                ip=ip,
+                user_agent=user_agent,
+            )
+
+            admin_id = (
+                await p.execute(
+                    text('SELECT id FROM "user" WHERE keycloak_subject = :subject'),
+                    {"subject": body.admin_keycloak_subject},
+                )
+            ).scalar_one_or_none()
+            if admin_id is None:
+                # The subject may not have logged in yet — the row links on
+                # first login (keycloak_subject is the join key). Intentional
+                # onboarding behaviour; see ADR-004.
+                admin_id = (
+                    await p.execute(
+                        text(
+                            'INSERT INTO "user" (keycloak_subject, user_type, email, display_name) '
+                            "VALUES (:subject, 'staff', :email, :name) RETURNING id"
+                        ),
+                        {
+                            "subject": body.admin_keycloak_subject,
+                            "email": body.admin_email,
+                            "name": body.admin_display_name,
+                        },
+                    )
+                ).scalar_one()
+
+            await p.execute(
+                text(
+                    "INSERT INTO tenant_membership (user_id, tenant_id, status) "
+                    "VALUES (:user_id, :tenant_id, 'active') "
+                    "ON CONFLICT (user_id, tenant_id) DO NOTHING"
+                ),
+                {"user_id": admin_id, "tenant_id": tenant_id},
+            )
+            membership_id = (
+                await p.execute(
+                    text(
+                        "SELECT id FROM tenant_membership "
+                        "WHERE user_id = :user_id AND tenant_id = :tenant_id"
+                    ),
+                    {"user_id": admin_id, "tenant_id": tenant_id},
+                )
+            ).scalar_one()
+            await audit_service.record(
+                p,
+                actor_type="user",
+                actor_id=str(principal.user.id),
+                action="membership.created",
+                resource_type="tenant_membership",
+                resource_id=str(membership_id),
+                tenant_id=tenant_id,
+                metadata={"user_id": str(admin_id)},
+                ip=ip,
+                user_agent=user_agent,
+            )
+
+            # No unique constraint on role_assignment: a plain INSERT (no
+            # ON CONFLICT) so a genuine duplicate is a loud error, never a
+            # silent no-op. Existence is asserted below before commit.
+            role_assignment_id = (
+                await p.execute(
+                    text(
+                        "INSERT INTO role_assignment (tenant_id, user_id, role, scope_type) "
+                        "VALUES (:tenant_id, :user_id, 'municipal_admin', 'tenant')"
+                        "RETURNING id"
+                    ),
+                    {"tenant_id": tenant_id, "user_id": admin_id},
+                )
+            ).scalar_one()
+            await audit_service.record(
+                p,
+                actor_type="user",
+                actor_id=str(principal.user.id),
+                action="role_assignment.created",
+                resource_type="role_assignment",
+                resource_id=str(role_assignment_id),
+                tenant_id=tenant_id,
+                metadata={"user_id": str(admin_id), "role": "municipal_admin"},
+                ip=ip,
+                user_agent=user_agent,
+            )
+            await audit_service.record(
+                p,
+                actor_type="user",
+                actor_id=str(principal.user.id),
+                action="tenant.provisioned",
+                resource_type="tenant",
+                resource_id=str(tenant_id),
+                tenant_id=None,
+                metadata={"slug": body.slug, "name": body.name},
+                ip=ip,
+                user_agent=user_agent,
+            )
+
+            # Assert the first admin actually has the role before commit.
+            role_exists = (
+                await p.execute(
+                    text(
+                        "SELECT 1 FROM role_assignment WHERE id = :id AND role = 'municipal_admin'"
+                    ),
+                    {"id": role_assignment_id},
+                )
+            ).scalar_one_or_none()
+            if role_exists is None:
+                raise RuntimeError("first-admin role assignment missing after insert")
+
+            await p.commit()
+        except Exception:
+            await p.rollback()
+            raise
 
     return {
         "tenant_id": str(tenant_id),

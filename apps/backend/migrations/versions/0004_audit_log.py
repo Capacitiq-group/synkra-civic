@@ -33,7 +33,11 @@ def upgrade() -> None:
         """
         CREATE TABLE IF NOT EXISTS audit_log (
             id bigserial PRIMARY KEY,
-            tenant_id uuid REFERENCES tenant (id) ON DELETE CASCADE,
+            -- RESTRICT (not CASCADE): the audit trail must never be
+            -- silently erased with its tenant; offboarding archives the
+            -- trail first and then removes rows explicitly (documented in
+            -- docs/architecture/audit-notes.md).
+            tenant_id uuid REFERENCES tenant (id) ON DELETE RESTRICT,
             actor_type text NOT NULL,
             actor_id text NOT NULL,
             action text NOT NULL,
@@ -73,15 +77,30 @@ def upgrade() -> None:
         """
     )
 
+    # --- chain-head index: serves WHERE tenant_id IS [NOT] DISTINCT FROM ...
+    # ORDER BY id DESC LIMIT 1 for both tenant and platform chains ---
+    op.execute(
+        "CREATE INDEX IF NOT EXISTS ix_audit_log_tenant_id_id "
+        "ON audit_log (tenant_id, id DESC)"
+    )
+
     # --- row level security -------------------------------------------------
     op.execute("ALTER TABLE audit_log ENABLE ROW LEVEL SECURITY")
+    op.execute("ALTER TABLE audit_log FORCE ROW LEVEL SECURITY")
     op.execute(
         """
         CREATE POLICY tenant_isolation ON audit_log
             USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
             WITH CHECK (
-                tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
-                OR tenant_id IS NULL
+                (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+                OR (
+                    -- Platform rows: only a NON-app connection may write them
+                    -- (distinct-role gate, ADR-004; actor_scope is belt and
+                    -- suspenders set by audit.record).
+                    tenant_id IS NULL
+                    AND current_user IS DISTINCT FROM 'synkra_app'
+                    AND current_setting('app.actor_scope', true) = 'platform'
+                )
             )
         """
     )

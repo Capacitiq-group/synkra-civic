@@ -2,7 +2,10 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - "feat/**"
+      - "consolidate/**"
   pull_request:
 
 jobs:
@@ -40,7 +43,15 @@ jobs:
         working-directory: apps/backend
         env:
           DATABASE_URL: postgresql+asyncpg://synkra:synkra_ci@localhost:5432/synkra_civic
+          PLATFORM_DATABASE_URL: postgresql+asyncpg://synkra:synkra_ci@localhost:5432/synkra_civic
         run: uv run pytest -q
+
+      - name: Migrations (alembic upgrade head)
+        working-directory: apps/backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://synkra:synkra_ci@localhost:5432/synkra_civic
+          MIGRATION_DATABASE_URL: postgresql+asyncpg://synkra:synkra_ci@localhost:5432/synkra_civic
+        run: uv run alembic upgrade head
 
       - name: Tests (shared-python)
         working-directory: packages/shared-python
@@ -75,6 +86,12 @@ jobs:
             fi
           done
           [ "$found_manifest" = true ] || (echo "no web app manifests found" && exit 1)
+
+      - name: Validate compose file
+        run: docker compose -f infra/compose/docker-compose.yml config -q
+
+      - name: Build backend image (repo-root context)
+        run: docker build -f apps/backend/Dockerfile -t synkra-civic-backend:ci .
 
       - name: Dependency audit (pnpm audit, where lockfiles exist)
         run: |

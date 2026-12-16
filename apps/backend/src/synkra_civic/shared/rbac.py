@@ -76,6 +76,10 @@ READ_ACTIONS = frozenset(
 _MUNICIPAL_BASE = frozenset({Action.ME_READ, Action.DEPARTMENT_READ})
 
 ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
+    # AUDIT_READ is deliberately narrow (auditor/compliance roles only);
+    # municipal admins see configuration history via config:read instead of
+    # the raw audit trail. Deviation from blueprint §4.2 A is not needed —
+    # this matches it.
     Role.MUNICIPAL_ADMIN: frozenset(
         {
             Action.ME_READ,
@@ -86,7 +90,6 @@ ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
             Action.MEMBERSHIP_READ,
             Action.MEMBERSHIP_WRITE,
             Action.ROLE_ASSIGN,
-            Action.AUDIT_READ,
         }
     ),
     Role.EXECUTIVE: frozenset(
@@ -95,7 +98,6 @@ ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
             Action.DEPARTMENT_READ,
             Action.CONFIG_READ,
             Action.MEMBERSHIP_READ,
-            Action.AUDIT_READ,
         }
     ),
     Role.DEPARTMENT_HEAD: _MUNICIPAL_BASE | {Action.CONFIG_READ},

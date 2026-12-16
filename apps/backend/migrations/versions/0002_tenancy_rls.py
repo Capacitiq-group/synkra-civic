@@ -22,6 +22,7 @@ import os
 from collections.abc import Sequence
 
 from alembic import op
+from sqlalchemy import text
 
 revision: str = "0002"
 down_revision: str | None = "0001"
@@ -29,27 +30,31 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 APP_ROLE = "synkra_app"
-# Dev/local default only — deployments override via APP_ROLE_PASSWORD.
-APP_ROLE_PASSWORD = os.getenv("APP_ROLE_PASSWORD", "synkra_dev")
+LOCAL_ENVIRONMENTS = ("local", "test", "ci")
 
 TENANT_TABLES = ("municipality_config", "department", "ward", "service_area")
 
 
 def upgrade() -> None:
     # --- roles -------------------------------------------------------------
-    op.execute(
-        f"""
-        DO $$
-        BEGIN
-            IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{APP_ROLE}') THEN
-                CREATE ROLE {APP_ROLE} LOGIN PASSWORD '{APP_ROLE_PASSWORD}';
-            ELSE
-                ALTER ROLE {APP_ROLE} LOGIN PASSWORD '{APP_ROLE_PASSWORD}';
-            END IF;
-        END
-        $$;
-        """
-    )
+    # Migrations NEVER create or change passwords: the role and its password
+    # are provisioned out-of-band (compose init script locally, deployment
+    # secret elsewhere). Upgrading must not clobber an operator-set password.
+    environment = os.getenv("ENVIRONMENT", "local")
+    role_exists = op.get_bind().execute(
+        text("SELECT 1 FROM pg_roles WHERE rolname = :role"), {"role": APP_ROLE}
+    ).scalar()
+    if not role_exists:
+        if environment in LOCAL_ENVIRONMENTS:
+            # Bare LOGIN role (no password): socket/trust auth locally until
+            # the password is provisioned; CI bootstraps it in tests.
+            op.execute(f"CREATE ROLE {APP_ROLE} LOGIN")
+        else:
+            raise RuntimeError(
+                f"Role {APP_ROLE} does not exist and ENVIRONMENT={environment!r}. "
+                "Provision the role and its password out-of-band (deployment "
+                "secret or cluster init) before running migrations."
+            )
     op.execute(f"ALTER ROLE {APP_ROLE} NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE")
 
     # --- tenant ------------------------------------------------------------
@@ -130,6 +135,8 @@ def upgrade() -> None:
     # --- row level security on every tenant-owned table ---------------------
     for table in TENANT_TABLES:
         op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
+        # FORCE: even the (non-superuser) table owner cannot bypass RLS.
+        op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
         op.execute(
             f"""
             CREATE POLICY tenant_isolation ON {table}

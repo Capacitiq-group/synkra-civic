@@ -66,7 +66,13 @@ def upgrade() -> None:
             id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
             tenant_id uuid NOT NULL REFERENCES tenant (id) ON DELETE CASCADE,
             user_id uuid NOT NULL REFERENCES "user" (id) ON DELETE CASCADE,
-            role text NOT NULL,
+            role text NOT NULL
+                CHECK (role IN (
+                    'municipal_admin', 'executive', 'department_head', 'supervisor',
+                    'case_officer', 'field_investigator', 'field_supervisor', 'auditor',
+                    'contact_centre', 'synkra_super_admin', 'synkra_tech_admin',
+                    'synkra_support', 'synkra_commercial'
+                )),
             scope_type text NOT NULL
                 CHECK (scope_type IN ('tenant', 'department', 'ward', 'case')),
             scope_id uuid,

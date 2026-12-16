@@ -4,13 +4,17 @@
 commits or rolls back together with the change it describes. The hash
 chain is per tenant (and one chain for platform events, tenant_id NULL):
 
-    hash = sha256(prev_hash | id | tenant_key | actor_type | actor_id |
-                  action | resource_type | resource_id | metadata_json |
-                  created_at)
+    hash = sha256(prev_hash | tenant_key | actor_type | actor_id | action |
+                  resource_type | resource_id | metadata_json | created_at)
 
-A per-tenant advisory transaction lock serialises concurrent writers so
-`prev_hash` is always the current chain head. `verify_chain()` recomputes
-the whole chain and reports the first inconsistent row.
+`created_at` is normalised to UTC before hashing so verification is stable
+regardless of the database session's TimeZone setting. A per-tenant
+advisory transaction lock serialises concurrent writers so `prev_hash` is
+always the current chain head; platform writes additionally require the
+`app.actor_scope = 'platform'` transaction context (enforced by RLS).
+`verify_chain()` recomputes the whole chain in memory (bounded by tenant —
+see docs/architecture/audit-notes.md for the partitioning note) and
+reports the first inconsistent row.
 """
 
 from __future__ import annotations
@@ -53,7 +57,7 @@ def _compute_hash(
             resource_type,
             resource_id or "",
             _canonical_metadata(metadata),
-            created_at.isoformat(),
+            created_at.astimezone(dt.UTC).isoformat(),
         ]
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -85,10 +89,15 @@ async def record(
     Raw SQL INSERT (the ORM path is not used here so the statement is
     exactly what the RLS policy evaluates). The caller owns the commit;
     on rollback the entry disappears together with the change it
-    describes. Returns the new row id.
+    describes. Returns None (the chain content does not include the row
+    id; read it back from the table if needed).
     """
     tenant_key = str(tenant_id) if tenant_id else PLATFORM_TENANT_KEY
     await _lock_chain(session, tenant_key)
+    if tenant_id is None:
+        # Platform-row gate (RLS): requires a non-app connection AND this
+        # transaction-local scope marker.
+        await session.execute(text("SELECT set_config('app.actor_scope', 'platform', true)"))
 
     head = (
         await session.execute(
@@ -165,8 +174,9 @@ async def verify_chain(
     expected_prev = GENESIS_HASH
     for row in rows:
         created_at: dt.datetime = row["created_at"]
-        if created_at.tzinfo is None:  # defensive for drivers without tzinfo
-            created_at = created_at.replace(tzinfo=dt.UTC)
+        # Normalise to UTC (asyncpg may surface the session TimeZone):
+        # the hash must be independent of the reading session.
+        created_at = created_at.astimezone(dt.UTC)
         recomputed = _compute_hash(
             prev_hash=expected_prev,
             tenant_key=tenant_key,

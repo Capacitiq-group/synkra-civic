@@ -9,15 +9,16 @@
   "resetPasswordAllowed": true,
   "bruteForceProtected": true,
   "permanentLockout": false,
-
   "otpPolicyType": "totp",
   "otpPolicyAlgorithm": "HmacSHA1",
   "otpPolicyInitialCounter": 0,
   "otpPolicyDigits": 6,
   "otpPolicyLookAheadWindow": 1,
   "otpPolicyPeriod": 30,
-  "otpSupportedApplications": ["FreeOTP", "Google Authenticator"],
-
+  "otpSupportedApplications": [
+    "FreeOTP",
+    "Google Authenticator"
+  ],
   "requiredActions": [
     {
       "alias": "CONFIGURE_TOTP",
@@ -28,10 +29,8 @@
       "priority": 50
     }
   ],
-
   "identityProviders": [],
   "_comment_identity_providers": "Staff federation (municipality-owned OIDC/SAML identity providers) is configured here per tenant at onboarding time by platform operations - never hard-coded in this repository.",
-
   "clients": [
     {
       "clientId": "civic-resident",
@@ -46,11 +45,31 @@
         "http://localhost:5173/*",
         "https://resident.synkra.example/*"
       ],
-      "webOrigins": ["http://localhost:5173", "https://resident.synkra.example"],
+      "webOrigins": [
+        "http://localhost:5173",
+        "https://resident.synkra.example"
+      ],
       "attributes": {
         "pkce.code.challenge.method": "S256"
       },
-      "defaultClientScopes": ["openid", "profile", "email"]
+      "defaultClientScopes": [
+        "openid",
+        "profile",
+        "email"
+      ],
+      "protocolMappers": [
+        {
+          "name": "civic-resident-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "civic-resident",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
     },
     {
       "clientId": "civic-staff",
@@ -64,11 +83,35 @@
         "http://localhost:5174/*",
         "https://staff.synkra.example/*"
       ],
-      "webOrigins": ["http://localhost:5174", "https://staff.synkra.example"],
+      "webOrigins": [
+        "http://localhost:5174",
+        "https://staff.synkra.example"
+      ],
       "attributes": {
         "pkce.code.challenge.method": "S256"
       },
-      "defaultClientScopes": ["openid", "profile", "email"]
+      "defaultClientScopes": [
+        "openid",
+        "profile",
+        "email"
+      ],
+      "protocolMappers": [
+        {
+          "name": "civic-staff-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "civic-staff",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ],
+      "authenticationFlowBindingOverrides": {
+        "browser": "browser-staff"
+      },
+      "_comment_registration": "Staff clients use the browser-staff flow (no self-registration path); staff accounts are provisioned or federated at onboarding. The realm-level Register link remains visible - documented deviation from blueprint 15.1 in ADR-002."
     },
     {
       "clientId": "civic-admin",
@@ -82,19 +125,76 @@
         "http://localhost:5175/*",
         "https://admin.synkra.example/*"
       ],
-      "webOrigins": ["http://localhost:5175", "https://admin.synkra.example"],
+      "webOrigins": [
+        "http://localhost:5175",
+        "https://admin.synkra.example"
+      ],
       "attributes": {
         "pkce.code.challenge.method": "S256"
       },
-      "defaultClientScopes": ["openid", "profile", "email"],
+      "defaultClientScopes": [
+        "openid",
+        "profile",
+        "email"
+      ],
       "authenticationFlowBindingOverrides": {
         "browser": "browser-otp-required"
       },
-      "_comment_mfa": "MFA is required for municipal admins and privileged staff: this client's browser flow is bound to the OTP-required flow below. Staff roles that need MFA are assigned to clients referencing this flow at onboarding."
+      "_comment_mfa": "MFA is required for municipal admins and privileged staff: this client's browser flow is bound to the OTP-required flow below. Staff roles that need MFA are assigned to clients referencing this flow at onboarding.",
+      "protocolMappers": [
+        {
+          "name": "civic-admin-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "civic-admin",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
     }
   ],
-
   "authenticationFlows": [
+    {
+      "alias": "browser-staff",
+      "description": "Staff/admin browser flow: credential + IdP paths only, no self-registration",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-cookie",
+          "priority": 10,
+          "requirement": "ALTERNATIVE"
+        },
+        {
+          "authenticator": "identity-provider-redirector",
+          "priority": 20,
+          "requirement": "ALTERNATIVE"
+        },
+        {
+          "flowAlias": "forms-staff",
+          "priority": 30,
+          "requirement": "ALTERNATIVE"
+        }
+      ]
+    },
+    {
+      "alias": "forms-staff",
+      "description": "Username/password (no registration execution)",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-username-password-form",
+          "priority": 10,
+          "requirement": "REQUIRED"
+        }
+      ]
+    },
     {
       "alias": "browser-otp-required",
       "description": "Browser flow with mandatory OTP (MFA) after credential validation",

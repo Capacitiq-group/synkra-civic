@@ -65,11 +65,29 @@ def database_url(tmp_path_factory) -> str:
 
 @pytest.fixture(scope="session")
 def migrated_db(database_url) -> SimpleNamespace:
-    """Run all migrations, then derive the app-role connection URL."""
+    """Run all migrations, bootstrap the app-role password OUT-OF-BAND
+    (migrations never set passwords), derive the app-role connection URL."""
+    import asyncio
+
+    from sqlalchemy import text as sa_text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
     os.environ["MIGRATION_DATABASE_URL"] = database_url
     cfg = Config("alembic.ini")
     cfg.set_main_option("script_location", "migrations")
     command.upgrade(cfg, "head")
+
+    async def _bootstrap() -> None:
+        engine = create_async_engine(database_url)
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(
+                    sa_text(f"ALTER ROLE {APP_ROLE} WITH LOGIN PASSWORD '{APP_ROLE_PASSWORD}'")
+                )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(_bootstrap())
 
     app_url = make_url(database_url).set(username=APP_ROLE, password=APP_ROLE_PASSWORD)
     return SimpleNamespace(migration_url=database_url, app_url=str(app_url))
@@ -106,6 +124,7 @@ def app_settings(migrated_db) -> Settings:
     return Settings(
         database_url=migrated_db.app_url,
         redis_url=os.getenv("REDIS_URL", "redis://fakeredis/0"),
+        platform_database_url=migrated_db.migration_url,
         _env_file=None,
     )
 

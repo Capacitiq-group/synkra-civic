@@ -50,20 +50,23 @@ Prerequisites: [`uv`](https://docs.astral.sh/uv/) (Python 3.12 is handled by
 `uv`), Node 22 for the web apps, Docker for the local infra stack.
 
 ```bash
-# backend API (skeleton app for now)
-uv sync --project apps/backend
-uv run --project apps/backend uvicorn synkra_civic.main:app --reload
+# 1. local infra: Postgres 16 + PostGIS, Redis, Keycloak, MinIO
+make stack          # docker compose -f infra/compose/docker-compose.yml up -d
 
-# shared utilities package
-uv sync --project packages/shared-python
+# 2. backend API
+make migrate        # alembic upgrade head (reads .env — copy .env.example)
+make dev            # uvicorn synkra_civic.main:app --reload
+
+# 3. seed demo tenants (optional)
+make seed
 
 # lint + tests for all Python packages
 make lint
 make test
 ```
 
-The full local stack (`make dev`: Postgres, Redis, Keycloak, MinIO) arrives
-with PR-002.
+`make dev` runs the API only and expects the stack from `make stack` to be
+up (it reads `DATABASE_URL`/`REDIS_URL`, see `.env.example`).
 
 ## Ground rules for contributors
 

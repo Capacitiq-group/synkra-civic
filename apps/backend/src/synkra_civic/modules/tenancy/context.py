@@ -55,7 +55,8 @@ async def _resolve_membership_tenant(
         if tenant is None:
             raise HTTPException(status_code=404, detail="Unknown tenant")
         if tenant.id not in active_tenant_ids:
-            raise HTTPException(status_code=403, detail="Not a member of this tenant")
+            # 404 (not 403) so callers cannot enumerate tenant slugs.
+            raise HTTPException(status_code=404, detail="Unknown tenant")
         return tenant
 
     if len(active_tenant_ids) == 1:

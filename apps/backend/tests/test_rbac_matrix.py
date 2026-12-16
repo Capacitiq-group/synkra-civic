@@ -94,7 +94,8 @@ class TestReadOnlyAssignments:
             tenant_id=TENANT,
         )
         assert permitted(principal, Action.DEPARTMENT_READ) is True
-        assert permitted(principal, Action.AUDIT_READ) is True
+        # AUDIT_READ is narrowed to auditor/compliance roles (review B4.18).
+        assert permitted(principal, Action.AUDIT_READ) is False
 
     def test_read_only_assignment_blocks_writes(self) -> None:
         principal = FakePrincipal(

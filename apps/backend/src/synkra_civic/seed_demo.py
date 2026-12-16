@@ -43,11 +43,14 @@ TENANTS = [
 
 async def seed(settings: Settings | None = None) -> list[uuid.UUID]:
     settings = settings or Settings()
-    url = (
-        os.getenv("MIGRATION_DATABASE_URL")
-        or os.getenv("PLATFORM_DATABASE_URL")
-        or settings.database_url
-    )
+    # The tenant app role has no write grant on platform tables: seeding
+    # REQUIRES a platform/migration connection — never fall back.
+    url = os.getenv("MIGRATION_DATABASE_URL") or os.getenv("PLATFORM_DATABASE_URL")
+    if not url:
+        raise RuntimeError(
+            "seed_demo requires MIGRATION_DATABASE_URL or PLATFORM_DATABASE_URL "
+            "(the tenant app role cannot write platform tables)."
+        )
     database = Database(Settings(database_url=url))
     database.init()
 

@@ -125,6 +125,8 @@ async def test_sakra_realm_role_marks_user_type_synkra(
 async def test_staff_of_a_cannot_use_b_slug(
     app_client, token_factory, identity_seed, seeded
 ) -> None:
+    # 404 (not 403): unknown slug and non-member slug are indistinguishable
+    # (ADR-004, slug-enumeration decision).
     token = token_factory(sub=identity_seed.staff_a.keycloak_subject, azp="civic-staff")
     response = await app_client.get(
         "/api/v1/admin/departments",
@@ -133,7 +135,28 @@ async def test_staff_of_a_cannot_use_b_slug(
             "X-Tenant-Slug": seeded.tenant_b.slug,
         },
     )
-    assert response.status_code == 403
+    assert response.status_code == 404
+
+
+async def test_staff_and_admin_audiences_accepted(
+    app_client, token_factory
+) -> None:
+    """Review B3.10: the backend serves resident, staff and admin clients —
+    all three audiences must validate."""
+    for aud in ("civic-staff", "civic-admin"):
+        token = token_factory(sub=f"aud-{aud}-{uuid.uuid4().hex[:6]}", azp=aud, aud=aud)
+        response = await app_client.get("/api/v1/me", headers={"Authorization": f"Bearer {token}"})
+        assert response.status_code == 200, (aud, response.text)
+
+
+async def test_unknown_audience_rejected(app_client, token_factory) -> None:
+    token = token_factory(
+        sub=f"aud-x-{uuid.uuid4().hex[:6]}",
+        azp="unknown-client",
+        aud="unknown-client",
+    )
+    response = await app_client.get("/api/v1/me", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 401
 
 
 async def test_staff_without_membership_cannot_reach_tenant(

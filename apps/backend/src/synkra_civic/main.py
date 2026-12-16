@@ -111,7 +111,10 @@ def create_app(
     app.include_router(identity_router)
     app.include_router(tenancy_router)
     app.include_router(audit_router)
-    app.include_router(platform_router)
+    # Platform endpoints fail closed: they are only mounted when a dedicated
+    # platform connection is configured — never a fallback to the app role.
+    if settings.platform_database_url:
+        app.include_router(platform_router)
     # Route inventory for the "every protected route has an authorization
     # check" test — newer FastAPI versions nest included routers, so the
     # test walks these explicit references instead of app.routes internals.

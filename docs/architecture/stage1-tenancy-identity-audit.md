@@ -30,6 +30,8 @@ writes happen only via the platform connection used by provisioning.
 
 Keycloak answers *who you are* (JWT via realm JWKS); the Civic database
 answers *what you may do* (memberships, role assignments, scopes).
+Interim exception: platform staff authority (`synkra_super_admin`) comes
+from a Keycloak realm role — see ADR-004 for the accepted risk and plan.
 
 ```mermaid
 flowchart TB

@@ -48,3 +48,30 @@ types (resident, staff, admin) plus Synkra's own platform staff.
   into Civic's audit log from PR-005.
 - Removing PocketBase from the estate is a migration for the *utilities*
   product only, which is retired anyway (ADR-001).
+
+## Amendment (2026-12-16, review consolidation): token claim shape and registration separation
+
+**Audience claim.** Keycloak does not include the client ID in the `aud`
+claim by default. Each client in `infra/keycloak/realm-synkra-civic.json`
+now carries an *audience* protocol mapper (`oidc-audience-mapper`) that
+adds its own client ID to the access token's `aud`. The backend accepts a
+token when `aud` contains ANY of the configured clients
+(`KEYCLOAK_AUDIENCES=civic-resident,civic-staff,civic-admin`) and `azp` is
+one of them. Expected claim shape:
+
+```json
+{"iss": ".../realms/synkra-civic", "aud": ["civic-staff"], "azp": "civic-staff", "sub": "..."}
+```
+
+**Registration separation (blueprint §15.1 deviation).** A separate
+resident realm was considered and deferred: it doubles realm operations
+for Stage 1. Instead, the single realm keeps `registrationAllowed: true`
+for residents, and `civic-staff` / `civic-admin` are bound to a dedicated
+`browser-staff` authentication flow that contains no self-registration
+path; staff accounts are provisioned by municipalities or federated at
+onboarding. **Known limitation:** Keycloak's "Register" link is a
+realm-level setting, so the link remains visible on staff login pages;
+users who self-register land in the resident population and gain nothing
+without a tenant membership/role (every staff action requires a DB-backed
+role assignment). This is a documented deviation from §15.1, to be closed
+by splitting the realm when staff onboarding volume justifies it.

@@ -1,5 +1,3 @@
-version = "3.9"
-
 services:
   postgres:
     image: postgis/postgis:16-3.4
@@ -7,6 +5,10 @@ services:
       POSTGRES_USER: synkra
       POSTGRES_PASSWORD: synkra_dev
       POSTGRES_DB: synkra_civic
+      # Provisioned out-of-band at cluster init (not by migrations).
+      APP_ROLE_PASSWORD: synkra_dev
+    volumes:
+      - ./initdb:/docker-entrypoint-initdb.d:ro
     ports:
       - "5432:5432"
     volumes:
@@ -40,8 +42,15 @@ services:
       - ../keycloak:/opt/keycloak/data/import:ro
     ports:
       - "8080:8080"
+    # The Keycloak image ships bash but no curl, so /dev/tcp is used — via an
+    # explicit `bash -c` (POSIX sh has no /dev/tcp; bash is what kc.sh needs).
     healthcheck:
-      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && echo -e 'GET /health/ready HTTP/1.1\\nHost: localhost\\nConnection: close\\n\\n' >&3 && cat <&3 | grep -q '\"status\": \"UP\"'"]
+      test:
+        - CMD-SHELL
+        - >-
+          bash -c 'exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf "GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3 &&
+          grep -q "UP" <&3'
       interval: 10s
       timeout: 5s
       retries: 12
@@ -58,7 +67,7 @@ services:
     volumes:
       - minio-data:/data
     healthcheck:
-      test: ["CMD-SHELL", "mc ready local || curl -sf http://localhost:9000/minio/health/ready"]
+      test: ["CMD-SHELL", "curl -sf http://localhost:9000/minio/health/live"]
       interval: 5s
       timeout: 5s
       retries: 10
