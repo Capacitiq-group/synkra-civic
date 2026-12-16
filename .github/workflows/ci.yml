@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Lint (ruff)
+        run: uv run --project apps/backend ruff check apps/backend packages/shared-python
+
+      - name: Tests (backend)
+        working-directory: apps/backend
+        run: uv run pytest -q
+
+      - name: Tests (shared-python)
+        working-directory: packages/shared-python
+        run: uv run pytest -q
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Lint + build every web app / JS package (placeholders for now)
+        run: |
+          set -e
+          found_manifest=false
+          for manifest in apps/*/package.json packages/ui/package.json packages/api-client/package.json; do
+            if [ -f "$manifest" ]; then
+              found_manifest=true
+              dir=$(dirname "$manifest")
+              echo "::group::$dir"
+              (cd "$dir" && npm run --if-present lint && npm run --if-present build)
+              echo "::endgroup::"
+            fi
+          done
+          [ "$found_manifest" = true ] || (echo "no web app manifests found" && exit 1)

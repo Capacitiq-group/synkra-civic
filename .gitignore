@@ -1,8 +1,27 @@
+# --- Python ---
 __pycache__/
 *.pyc
-.env
-venv/
 .venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# --- Node ---
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo/
+
+# --- Secrets & env ---
+.env
+.env.*
+!.env.example
+
+# --- Misc ---
 tmp/
 *.log
 .DS_Store

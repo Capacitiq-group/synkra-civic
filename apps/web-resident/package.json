@@ -1,0 +1,10 @@
+{
+  "name": "@synkra/web-resident",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Resident web app for Synkra Civic (placeholder — PR-001 structure only)",
+  "scripts": {
+    "lint": "echo 'placeholder: lint wired up in a later PR'",
+    "build": "echo 'placeholder: build wired up in a later PR'"
+  }
+}

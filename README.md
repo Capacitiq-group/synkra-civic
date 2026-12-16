@@ -1,97 +1,78 @@
-# Synkra Business Utilities
+# Synkra Civic
 
-Free, no-account, no-dashboard business utilities. Acquisition/SEO layer for
-Synkra — see `docs/API.md` for the full endpoint reference and the product
-spec that drove these decisions.
+Multi-tenant municipal service-request platform operated by Synkra on behalf
+of municipalities: residents report issues and follow their progress; case
+officers, supervisors and department heads triage, investigate and resolve
+them under SLA-driven workflows; municipal admins configure departments,
+wards and services; Synkra staff operate the platform. Synkra Civic is the
+civic product — it is **not** the retired "Synkra Business Utilities"
+service this repository once hosted (see
+[ADR-001](docs/decisions/ADR-001-repurpose-synkra-civic.md)).
 
-> **Architecture:** the canonical description of Synkra's PocketBase instances,
-> which repo uses which one, and the identity model lives in one place:
-> [`SYNKRA-ARCHITECTURE.md` in `synkra-os`](https://github.com/Capacitiq-group/synkra-os/blob/main/SYNKRA-ARCHITECTURE.md).
-> Do not restate it here — update it there.
-This service is stateless: no accounts, no storage, no PocketBase connection.
+> **Status:** Stage 0/1 build-out (PR-001…PR-006). The tree below is real;
+> backend foundations land in PR-002, tenancy/identity/audit in PR-003…005.
 
-## What's here (Phase 1 — no account, no dashboard, no storage)
-- QR Code Generator
-- Image Compressor
-- Image Converter
-- File Compressor (PDF, DOCX)
-- File Converter (PDF→images, CSV→XLSX; DOCX→PDF disabled by default, see docs)
-- Background Remover (self-hosted, rembg)
-- CSV Cleaner
-- Email Signature Generator
+## Monorepo map
 
-## What's here (Phase 2 — still no account, still no storage)
-- Invoice Generator
-- Quotation Generator
-- Purchase Order Generator
-- Receipt Generator
-
-All four share one PDF renderer (`app/core/documents/`) with 5 selectable
-templates (modern/classic/minimal/bold/compact), a custom accent color,
-and an optional logo fetched from a URL (SSRF-guarded — same mechanism
-as the QR generator's logo, see `app/core/safe_fetch.py`).
-
-Not in this repo yet: link shortener, contact page, inquiry form, chat
-widget — those need accounts/dashboard/DB per the spec and are a separate
-build.
-
-## Structure
 ```
-backend/
-  app/
-    main.py            # FastAPI app, wires all routers
-    config.py           # env-driven settings, limits, feature flags
-    core/
-      security.py       # upload validation (magic bytes, not just extension)
-      cleanup.py        # temp-dir lifecycle
-      ratelimit.py       # per-IP rate limiting
-    routers/             # one file per utility
-  requirements.txt
-  Dockerfile
-docs/
-  API.md                 # endpoint reference for the frontend team
+synkra-civic/
+├── apps/
+│   ├── backend/            # FastAPI service (Python 3.12, async SQLAlchemy, Postgres)
+│   │   ├── src/synkra_civic/
+│   │   │   ├── modules/    # tenancy, identity, audit, cases, workflow, evidence,
+│   │   │   │               # notifications, field, geo, admin, integrations
+│   │   │   ├── shared/     # config, db, security, policy, logging
+│   │   │   ├── main.py     # API entrypoint
+│   │   │   └── worker.py   # background worker entrypoint
+│   │   ├── tests/
+│   │   └── migrations/     # Alembic
+│   ├── web-resident/       # resident web app (report & track issues)
+│   ├── web-staff/          # staff web app (queues, dashboards)
+│   └── web-admin/          # municipal admin web app (config, users, audit)
+├── packages/
+│   ├── shared-python/      # kept utilities: imaging, qr, ssrf-safe fetch
+│   ├── ui/                 # shared UI components
+│   └── api-client/         # generated TS client for the backend API
+├── infra/compose/          # local dev stack: Postgres+PostGIS, Redis, Keycloak, MinIO
+├── docs/
+│   ├── architecture/       # design docs & diagrams
+│   ├── decisions/          # ADRs
+│   └── clean-room/         # reference register + clean-room rules
+├── .github/workflows/      # CI
+├── Makefile
+├── LICENSE                 # proprietary (placeholder wording)
+└── README.md
 ```
 
-## Quickstart (local)
-```bash
-cd backend
-python -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload
-# → http://localhost:8000/docs
-```
+## How to run
 
-## Deploy
-```bash
-cd backend
-docker build -t synkra-utilities-api .
-docker run -p 8000:8000 synkra-utilities-api
-```
-
-## Pushing this to GitHub
-This was built in a sandbox with no outbound network access, so I couldn't
-push directly to `Capacitiq-group/synkra-utilities`. From your machine (or
-Claude Code, which does have network):
+Prerequisites: [`uv`](https://docs.astral.sh/uv/) (Python 3.12 is handled by
+`uv`), Node 22 for the web apps, Docker for the local infra stack.
 
 ```bash
-# unzip the delivered archive, then from inside synkra-utilities/
-git init   # if not already
-git add .
-git commit -m "Phase 1: stateless business utilities API"
-git branch -M main
-git remote add origin https://github.com/Capacitiq-group/synkra-utilities.git
-git push -u origin main
+# backend API (skeleton app for now)
+uv sync --project apps/backend
+uv run --project apps/backend uvicorn synkra_civic.main:app --reload
+
+# shared utilities package
+uv sync --project packages/shared-python
+
+# lint + tests for all Python packages
+make lint
+make test
 ```
 
-**Revoke the PAT you pasted in chat now** — it was shared in plaintext,
-so even though it was fine-grained and scoped to this one repo, treat it
-as burned regardless of whether it ever got used.
+The full local stack (`make dev`: Postgres, Redis, Keycloak, MinIO) arrives
+with PR-002.
 
-## Before this goes live
-- Set `CORS_ORIGINS` to your actual site domain(s).
-- Decide on DOCX→PDF (see `docs/API.md`) — leave disabled unless you're
-  running a separate LibreOffice worker for it.
-- The rate limiter is in-memory/per-process — fine for one instance, needs
-  a Redis backend if you scale horizontally.
-- `/docs` (Swagger UI) is public by default — turn it off in prod if you
-  don't want the API surface browsable.
+## Ground rules for contributors
+
+1. **Original code only** — nothing copied/adapted from FixMyStreet,
+   Ushahidi or any other repository; see [docs/clean-room](docs/clean-room/README.md).
+2. **No AGPL dependencies** — allowed licences: MIT, BSD, Apache-2.0,
+   PostgreSQL Licence, ISC.
+3. **Feature branches + PRs only** — no direct pushes to `main`; every PR
+   needs review and approval before merge.
+4. **No secrets in the repo** — `.env.example` documents what the
+   environment must provide.
+5. **Tests are part of the PR** — a PR without passing tests is not done.
