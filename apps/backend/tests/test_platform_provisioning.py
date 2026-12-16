@@ -84,7 +84,8 @@ async def test_provisioning_seeds_config_and_admin(
         admin = (
             await s.execute(
                 text(
-                    "SELECT role FROM role_assignment WHERE tenant_id = :tid AND role = 'municipal_admin'"
+                    "SELECT role FROM role_assignment "
+                    "WHERE tenant_id = :tid AND role = 'municipal_admin'"
                 ),
                 {"tid": uuid.UUID(tenant_id)},
             )
@@ -173,7 +174,9 @@ class TestProvisioningAtomicityAndFailClosed:
 
         async with migration_database.session_factory() as s:
             tenant_count = (
-                await s.execute(sa.text("SELECT count(*) FROM tenant WHERE slug = :slug"), {"slug": slug})
+                await s.execute(
+                    sa.text("SELECT count(*) FROM tenant WHERE slug = :slug"), {"slug": slug}
+                )
             ).scalar_one()
             audit_count = (
                 await s.execute(
