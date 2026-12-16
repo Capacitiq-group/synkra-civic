@@ -9,6 +9,7 @@ onboarding.
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 
 from sqlalchemy import select
@@ -46,6 +47,19 @@ async def get_or_provision_user(session: AsyncSession, claims: dict) -> User:
     )
     session.add(user)
     await session.flush()
+
+    from synkra_civic.modules.audit import service as audit_service
+
+    await audit_service.record(
+        session,
+        actor_type="system",
+        actor_id=subject,
+        action="identity.user_provisioned",
+        resource_type="user",
+        resource_id=str(user.id),
+        tenant_id=None,
+        metadata={"user_type": user.user_type, "email": user.email},
+    )
     await session.commit()  # provisioning is its own idempotent unit
     return user
 
@@ -66,3 +80,86 @@ async def list_role_assignments(
         select(RoleAssignment).where(RoleAssignment.user_id == user_id)
     )
     return list(result.scalars())
+
+
+async def assign_membership(
+    session: AsyncSession,
+    *,
+    user: User,
+    tenant_id: uuid.UUID,
+    status: str = "active",
+    actor: User | None = None,
+) -> TenantMembership:
+    """Grant (or reactivate) membership; audited as a membership change."""
+    result = await session.execute(
+        select(TenantMembership).where(
+            TenantMembership.user_id == user.id, TenantMembership.tenant_id == tenant_id
+        )
+    )
+    membership = result.scalar_one_or_none()
+    if membership is None:
+        membership = TenantMembership(user_id=user.id, tenant_id=tenant_id, status=status)
+        session.add(membership)
+        await session.flush()
+    else:
+        membership.status = status
+
+    from synkra_civic.modules.audit import service as audit_service
+
+    await audit_service.record(
+        session,
+        actor_type="user" if actor else "system",
+        actor_id=str(actor.id) if actor else "system",
+        action="identity.membership_changed",
+        resource_type="tenant_membership",
+        resource_id=str(membership.id),
+        tenant_id=tenant_id,
+        metadata={"user_id": str(user.id), "status": membership.status},
+    )
+    return membership
+
+
+async def assign_role(
+    session: AsyncSession,
+    *,
+    user: User,
+    tenant_id: uuid.UUID,
+    role: str,
+    scope_type: str = "tenant",
+    scope_id: uuid.UUID | None = None,
+    read_only: bool = False,
+    expires_at: dt.datetime | None = None,
+    actor: User | None = None,
+) -> RoleAssignment:
+    """Create a role assignment; audited as a role/permission change."""
+    assignment = RoleAssignment(
+        tenant_id=tenant_id,
+        user_id=user.id,
+        role=str(role),
+        scope_type=scope_type,
+        scope_id=scope_id,
+        read_only=read_only,
+        expires_at=expires_at,
+    )
+    session.add(assignment)
+    await session.flush()
+
+    from synkra_civic.modules.audit import service as audit_service
+
+    await audit_service.record(
+        session,
+        actor_type="user" if actor else "system",
+        actor_id=str(actor.id) if actor else "system",
+        action="identity.role_assigned",
+        resource_type="role_assignment",
+        resource_id=str(assignment.id),
+        tenant_id=tenant_id,
+        metadata={
+            "user_id": str(user.id),
+            "role": str(role),
+            "scope_type": scope_type,
+            "scope_id": str(scope_id) if scope_id else None,
+            "read_only": read_only,
+        },
+    )
+    return assignment

@@ -93,13 +93,53 @@ async def get_principal(
     request: Request,
     session: AsyncSession = Depends(request_session),
 ) -> Principal:
-    """FastAPI dependency: validate the Bearer token and load the principal."""
+    """FastAPI dependency: validate the Bearer token and load the principal.
+
+    Login success/failure are audited here (platform-level events with
+    tenant_id NULL — the tenant is not resolved yet at this point).
+    """
     auth = request.headers.get("Authorization")
     if not auth or not auth.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Authorization required")
     token = auth.removeprefix("Bearer ").strip()
-    claims = decode_token(request.app.state.settings, token)
+    audit_kwargs = {
+        "ip": request.client.host if request.client else None,
+        "user_agent": request.headers.get("user-agent"),
+    }
+
+    try:
+        claims = decode_token(request.app.state.settings, token)
+    except HTTPException as exc:
+        from synkra_civic.modules.audit import service as audit_service
+
+        await audit_service.record(
+            session,
+            actor_type="anonymous",
+            actor_id="unknown",
+            action="auth.login_failure",
+            resource_type="auth",
+            tenant_id=None,
+            metadata={"reason": str(exc.detail)},
+            **audit_kwargs,
+        )
+        await session.commit()
+        raise
+
     principal = await load_principal(session, claims)
+
+    from synkra_civic.modules.audit import service as audit_service
+
+    await audit_service.record(
+        session,
+        actor_type="user",
+        actor_id=str(principal.user.id),
+        action="auth.login_success",
+        resource_type="auth",
+        tenant_id=None,
+        metadata={"azp": claims.get("azp")},
+        **audit_kwargs,
+    )
+    await session.commit()
     return principal
 
 

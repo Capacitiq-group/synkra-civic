@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from synkra_civic.modules.audit.router import router as audit_router
 from synkra_civic.modules.identity.router import router as identity_router
 from synkra_civic.modules.tenancy.router import router as tenancy_router
 from synkra_civic.shared.config import Settings, get_settings
@@ -107,10 +108,11 @@ def create_app(
     app.include_router(ready)
     app.include_router(identity_router)
     app.include_router(tenancy_router)
+    app.include_router(audit_router)
     # Route inventory for the "every protected route has an authorization
     # check" test — newer FastAPI versions nest included routers, so the
     # test walks these explicit references instead of app.routes internals.
-    app.state.protected_routers = [identity_router, tenancy_router]
+    app.state.protected_routers = [identity_router, tenancy_router, audit_router]
 
     @app.exception_handler(TenantContextError)
     async def tenant_context_error_handler(

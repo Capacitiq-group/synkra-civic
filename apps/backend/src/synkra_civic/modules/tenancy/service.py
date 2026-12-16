@@ -53,3 +53,45 @@ async def create_department(
     session.add(department)
     await session.flush()
     return department
+
+
+async def save_config_version(
+    session: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    config: dict,
+    actor: object | None = None,
+) -> MunicipalityConfig:
+    """Append a new configuration version; audited as a config change."""
+    from sqlalchemy import func
+
+    from synkra_civic.modules.audit import service as audit_service
+    from synkra_civic.modules.tenancy.models import MunicipalityConfig
+
+    latest_version = (
+        await session.execute(
+            select(func.max(MunicipalityConfig.version)).where(
+                MunicipalityConfig.tenant_id == tenant_id
+            )
+        )
+    ).scalar_one()
+
+    row = MunicipalityConfig(
+        tenant_id=tenant_id,
+        version=(latest_version or 0) + 1,
+        config=config,
+    )
+    session.add(row)
+    await session.flush()
+
+    await audit_service.record(
+        session,
+        actor_type="user" if actor else "system",
+        actor_id=str(actor.id) if actor else "system",
+        action="config.updated",
+        resource_type="municipality_config",
+        resource_id=str(row.id),
+        tenant_id=tenant_id,
+        metadata={"version": row.version},
+    )
+    return row
