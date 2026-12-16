@@ -19,7 +19,7 @@ jobs:
           POSTGRES_PASSWORD: synkra_ci
           POSTGRES_DB: synkra_civic
         ports:
-          - 5432:5432
+          - "5432:5432"
         options: >-
           --health-cmd "pg_isready -U synkra -d synkra_civic"
           --health-interval 5s
