@@ -15,11 +15,13 @@ from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from synkra_civic.modules.identity.router import router as identity_router
 from synkra_civic.modules.tenancy.router import router as tenancy_router
 from synkra_civic.shared.config import Settings, get_settings
 from synkra_civic.shared.db import Database, TenantContextError, get_session
 from synkra_civic.shared.logging import configure_logging, get_logger
 from synkra_civic.shared.middleware import CorrelationIdMiddleware
+from synkra_civic.shared.policy import ForbiddenError
 from synkra_civic.shared.redis_client import create_redis
 from synkra_civic.shared.tracing import setup_tracing
 
@@ -103,7 +105,12 @@ def create_app(
 
     app.include_router(live)
     app.include_router(ready)
+    app.include_router(identity_router)
     app.include_router(tenancy_router)
+    # Route inventory for the "every protected route has an authorization
+    # check" test — newer FastAPI versions nest included routers, so the
+    # test walks these explicit references instead of app.routes internals.
+    app.state.protected_routers = [identity_router, tenancy_router]
 
     @app.exception_handler(TenantContextError)
     async def tenant_context_error_handler(
@@ -111,6 +118,10 @@ def create_app(
     ) -> JSONResponse:
         # A tenant-scoped service ran without context: refuse, never fall
         # back to "all rows".
+        return JSONResponse(status_code=403, content={"detail": str(exc)})
+
+    @app.exception_handler(ForbiddenError)
+    async def forbidden_error_handler(_request: Request, exc: ForbiddenError) -> JSONResponse:
         return JSONResponse(status_code=403, content={"detail": str(exc)})
 
     # Per-request DB session dependency for domain routers (Stage 1+).

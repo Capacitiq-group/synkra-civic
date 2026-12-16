@@ -1,0 +1,142 @@
+{
+  "realm": "synkra-civic",
+  "enabled": true,
+  "displayName": "Synkra Civic",
+  "sslRequired": "external",
+  "registrationAllowed": true,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": true,
+  "bruteForceProtected": true,
+  "permanentLockout": false,
+
+  "otpPolicyType": "totp",
+  "otpPolicyAlgorithm": "HmacSHA1",
+  "otpPolicyInitialCounter": 0,
+  "otpPolicyDigits": 6,
+  "otpPolicyLookAheadWindow": 1,
+  "otpPolicyPeriod": 30,
+  "otpSupportedApplications": ["FreeOTP", "Google Authenticator"],
+
+  "requiredActions": [
+    {
+      "alias": "CONFIGURE_TOTP",
+      "name": "Configure OTP",
+      "providerId": "CONFIGURE_TOTP",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 50
+    }
+  ],
+
+  "identityProviders": [],
+  "_comment_identity_providers": "Staff federation (municipality-owned OIDC/SAML identity providers) is configured here per tenant at onboarding time by platform operations - never hard-coded in this repository.",
+
+  "clients": [
+    {
+      "clientId": "civic-resident",
+      "name": "Synkra Civic - Resident",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "surrogateAuthRequired": false,
+      "protocol": "openid-connect",
+      "redirectUris": [
+        "http://localhost:5173/*",
+        "https://resident.synkra.example/*"
+      ],
+      "webOrigins": ["http://localhost:5173", "https://resident.synkra.example"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "defaultClientScopes": ["openid", "profile", "email"]
+    },
+    {
+      "clientId": "civic-staff",
+      "name": "Synkra Civic - Staff",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "protocol": "openid-connect",
+      "redirectUris": [
+        "http://localhost:5174/*",
+        "https://staff.synkra.example/*"
+      ],
+      "webOrigins": ["http://localhost:5174", "https://staff.synkra.example"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "defaultClientScopes": ["openid", "profile", "email"]
+    },
+    {
+      "clientId": "civic-admin",
+      "name": "Synkra Civic - Municipal Admin",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "protocol": "openid-connect",
+      "redirectUris": [
+        "http://localhost:5175/*",
+        "https://admin.synkra.example/*"
+      ],
+      "webOrigins": ["http://localhost:5175", "https://admin.synkra.example"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "defaultClientScopes": ["openid", "profile", "email"],
+      "authenticationFlowBindingOverrides": {
+        "browser": "browser-otp-required"
+      },
+      "_comment_mfa": "MFA is required for municipal admins and privileged staff: this client's browser flow is bound to the OTP-required flow below. Staff roles that need MFA are assigned to clients referencing this flow at onboarding."
+    }
+  ],
+
+  "authenticationFlows": [
+    {
+      "alias": "browser-otp-required",
+      "description": "Browser flow with mandatory OTP (MFA) after credential validation",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-cookie",
+          "priority": 10,
+          "requirement": "ALTERNATIVE"
+        },
+        {
+          "authenticator": "identity-provider-redirector",
+          "priority": 20,
+          "requirement": "ALTERNATIVE"
+        },
+        {
+          "flowAlias": "forms-otp-required",
+          "priority": 30,
+          "requirement": "ALTERNATIVE"
+        }
+      ]
+    },
+    {
+      "alias": "forms-otp-required",
+      "description": "Username/password followed by a REQUIRED OTP step",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-username-password-form",
+          "priority": 10,
+          "requirement": "REQUIRED"
+        },
+        {
+          "authenticator": "auth-otp-form",
+          "priority": 20,
+          "requirement": "REQUIRED"
+        }
+      ]
+    }
+  ]
+}

@@ -74,4 +74,4 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM"]
 
 [tool.ruff.lint.flake8-bugbear]
 # `Depends(...)` in parameter defaults is the idiomatic FastAPI pattern.
-extend-immutable-calls = ["fastapi.Depends"]
+extend-immutable-calls = ["fastapi.Depends", "synkra_civic.modules.tenancy.context.tenant_context"]

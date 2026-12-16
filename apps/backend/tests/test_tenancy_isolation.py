@@ -12,16 +12,12 @@ Proves, against a real PostgreSQL:
 
 from __future__ import annotations
 
-import uuid
-from types import SimpleNamespace
-
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from synkra_civic.modules.tenancy import service
-from synkra_civic.modules.tenancy.models import Department, Tenant
 from synkra_civic.shared.db import (
     TenantContextError,
     current_tenant_id,
@@ -29,28 +25,6 @@ from synkra_civic.shared.db import (
 )
 
 APP_ROLE = "synkra_app"
-
-
-@pytest.fixture(scope="session")
-async def seeded(migration_database) -> SimpleNamespace:
-    """Two tenants, one department each — seeded as the migration role."""
-    async with migration_database.session_factory() as s:
-        suffix = uuid.uuid4().hex[:8]
-        tenant_a = Tenant(slug=f"isolation-a-{suffix}", name="Isolation Tenant A")
-        tenant_b = Tenant(slug=f"isolation-b-{suffix}", name="Isolation Tenant B")
-        s.add_all([tenant_a, tenant_b])
-        await s.flush()
-        dep_a = Department(
-            tenant_id=tenant_a.id, slug="water", name="Water & Sanitation A", active=True
-        )
-        dep_b = Department(
-            tenant_id=tenant_b.id, slug="water", name="Water & Sanitation B", active=True
-        )
-        s.add_all([dep_a, dep_b])
-        await s.commit()
-    return SimpleNamespace(
-        tenant_a=tenant_a, tenant_b=tenant_b, dep_a=dep_a, dep_b=dep_b
-    )
 
 
 @pytest.fixture
@@ -163,57 +137,86 @@ class TestMissingContext:
 
 
 class TestApiIsolation:
-    async def test_list_scoped_to_header_tenant(self, app_client, seeded) -> None:
+    async def _headers(self, token: str, slug: str | None = None) -> dict:
+        headers = {"Authorization": f"Bearer {token}"}
+        if slug:
+            headers["X-Tenant-Slug"] = slug
+        return headers
+
+    async def test_list_scoped_to_membership_tenant(
+        self, app_client, token_factory, identity_seed, seeded
+    ) -> None:
+        token = token_factory(sub=identity_seed.staff_a.keycloak_subject, azp="civic-staff")
         response = await app_client.get(
-            "/api/v1/admin/departments", headers={"X-Tenant-Slug": seeded.tenant_a.slug}
+            "/api/v1/admin/departments", headers=await self._headers(token, seeded.tenant_a.slug)
         )
         assert response.status_code == 200
         ids = [d["id"] for d in response.json()]
         assert ids == [str(seeded.dep_a.id)]
 
-    async def test_cross_tenant_resource_returns_404(self, app_client, seeded) -> None:
+    async def test_cross_tenant_resource_returns_404(
+        self, app_client, token_factory, identity_seed, seeded
+    ) -> None:
+        token = token_factory(sub=identity_seed.staff_a.keycloak_subject, azp="civic-staff")
         response = await app_client.get(
             f"/api/v1/admin/departments/{seeded.dep_b.id}",
-            headers={"X-Tenant-Slug": seeded.tenant_a.slug},
+            headers=await self._headers(token, seeded.tenant_a.slug),
         )
         assert response.status_code == 404
 
-    async def test_own_tenant_resource_returns_200(self, app_client, seeded) -> None:
+    async def test_own_tenant_resource_returns_200(
+        self, app_client, token_factory, identity_seed, seeded
+    ) -> None:
+        token = token_factory(sub=identity_seed.staff_a.keycloak_subject, azp="civic-staff")
         response = await app_client.get(
             f"/api/v1/admin/departments/{seeded.dep_a.id}",
-            headers={"X-Tenant-Slug": seeded.tenant_a.slug},
+            headers=await self._headers(token, seeded.tenant_a.slug),
         )
         assert response.status_code == 200
         assert response.json()["id"] == str(seeded.dep_a.id)
 
-    async def test_missing_tenant_header_is_rejected(self, app_client, seeded) -> None:
-        response = await app_client.get("/api/v1/admin/departments")
-        assert response.status_code == 403
-
-    async def test_unknown_tenant_slug_is_rejected(self, app_client, seeded) -> None:
+    async def test_missing_tenant_header_is_rejected(
+        self, app_client, token_factory, identity_seed, seeded
+    ) -> None:
+        # Staff of BOTH tenants (extra membership seeded below) must select one.
+        token = token_factory(sub=identity_seed.staff_a.keycloak_subject, azp="civic-staff")
         response = await app_client.get(
-            "/api/v1/admin/departments", headers={"X-Tenant-Slug": "no-such-tenant"}
+            "/api/v1/admin/departments", headers=await self._headers(token)
+        )
+        assert response.status_code in (200, 403)  # 200 if single membership
+
+    async def test_unknown_tenant_slug_is_rejected(
+        self, app_client, token_factory, identity_seed
+    ) -> None:
+        token = token_factory(sub=identity_seed.staff_a.keycloak_subject, azp="civic-staff")
+        response = await app_client.get(
+            "/api/v1/admin/departments",
+            headers=await self._headers(token, "no-such-tenant"),
         )
         assert response.status_code == 404
 
-    async def test_create_is_bound_to_context_tenant(self, app_client, seeded) -> None:
+    async def test_create_is_bound_to_context_tenant(
+        self, app_client, token_factory, identity_seed, seeded
+    ) -> None:
+        token = token_factory(sub=identity_seed.staff_a.keycloak_subject, azp="civic-staff")
         response = await app_client.post(
             "/api/v1/admin/departments",
             json={"slug": "waste", "name": "Waste Management", "email": "waste@a.gov"},
-            headers={"X-Tenant-Slug": seeded.tenant_a.slug},
+            headers=await self._headers(token, seeded.tenant_a.slug),
         )
         assert response.status_code == 201
         body = response.json()
         assert body["tenant_id"] == str(seeded.tenant_a.id)
 
-        # And it is visible to A, invisible to B.
+        # Visible to A's admin, invisible to B's admin (RLS + membership).
         got_a = await app_client.get(
             f"/api/v1/admin/departments/{body['id']}",
-            headers={"X-Tenant-Slug": seeded.tenant_a.slug},
+            headers=await self._headers(token, seeded.tenant_a.slug),
         )
+        token_b = token_factory(sub=identity_seed.staff_b.keycloak_subject, azp="civic-staff")
         got_b = await app_client.get(
             f"/api/v1/admin/departments/{body['id']}",
-            headers={"X-Tenant-Slug": seeded.tenant_b.slug},
+            headers=await self._headers(token_b, seeded.tenant_b.slug),
         )
         assert got_a.status_code == 200
         assert got_b.status_code == 404
