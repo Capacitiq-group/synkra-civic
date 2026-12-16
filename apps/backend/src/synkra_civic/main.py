@@ -11,12 +11,13 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 import redis.asyncio as aioredis
-from fastapi import APIRouter, Depends, FastAPI
+from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from synkra_civic.modules.tenancy.router import router as tenancy_router
 from synkra_civic.shared.config import Settings, get_settings
-from synkra_civic.shared.db import Database, get_session
+from synkra_civic.shared.db import Database, TenantContextError, get_session
 from synkra_civic.shared.logging import configure_logging, get_logger
 from synkra_civic.shared.middleware import CorrelationIdMiddleware
 from synkra_civic.shared.redis_client import create_redis
@@ -102,6 +103,16 @@ def create_app(
 
     app.include_router(live)
     app.include_router(ready)
+    app.include_router(tenancy_router)
+
+    @app.exception_handler(TenantContextError)
+    async def tenant_context_error_handler(
+        _request: Request, exc: TenantContextError
+    ) -> JSONResponse:
+        # A tenant-scoped service ran without context: refuse, never fall
+        # back to "all rows".
+        return JSONResponse(status_code=403, content={"detail": str(exc)})
+
     # Per-request DB session dependency for domain routers (Stage 1+).
     app.state.get_db_session = Depends(get_session)
     app.include_router(api_router)
