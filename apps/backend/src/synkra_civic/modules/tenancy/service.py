@@ -9,11 +9,12 @@ before any query runs.
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from synkra_civic.modules.tenancy.models import Department, Tenant
+from synkra_civic.modules.tenancy.models import Department, MunicipalityConfig, Tenant
 from synkra_civic.shared.db import require_tenant_id
 
 
@@ -60,13 +61,12 @@ async def save_config_version(
     *,
     tenant_id: uuid.UUID,
     config: dict,
-    actor: object | None = None,
+    actor: Any = None,
 ) -> MunicipalityConfig:
     """Append a new configuration version; audited as a config change."""
     from sqlalchemy import func
 
     from synkra_civic.modules.audit import service as audit_service
-    from synkra_civic.modules.tenancy.models import MunicipalityConfig
 
     latest_version = (
         await session.execute(
@@ -87,7 +87,7 @@ async def save_config_version(
     await audit_service.record(
         session,
         actor_type="user" if actor else "system",
-        actor_id=str(actor.id) if actor else "system",
+        actor_id=str(getattr(actor, "id", None) or "system"),
         action="config.updated",
         resource_type="municipality_config",
         resource_id=str(row.id),

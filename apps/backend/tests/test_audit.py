@@ -37,7 +37,6 @@ class TestCoveredActions:
     async def test_login_success_and_failure_audited(
         self, app_client, token_factory, app_env, migration_database
     ) -> None:
-        token = token_factory(sub=f"audit-login-{uuid.uuid4().hex[:6]}")
         ok = await app_client.get("/api/v1/me", headers={"Authorization": f"Bearer {token}"})
         assert ok.status_code == 200
         bad = await app_client.get(

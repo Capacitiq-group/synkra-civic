@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     # --- Deployment ---
     environment: str = "local"
 
+    # Platform administration connection (tenant table writes; separate from
+    # the tenant app role). Falls back to the migration connection in dev.
+    platform_database_url: str | None = None
+
     @property
     def is_local(self) -> bool:
         return self.environment in ("local", "test")

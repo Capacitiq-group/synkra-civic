@@ -28,3 +28,6 @@ audit:
 
 migrate:
 	cd apps/backend && uv run alembic upgrade head
+
+seed:
+	cd apps/backend && uv run python -m synkra_civic.seed_demo

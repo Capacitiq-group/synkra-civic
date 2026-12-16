@@ -7,6 +7,7 @@ from Stage 1 (PR-003+) via `include_router` calls below.
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
@@ -17,6 +18,7 @@ from sqlalchemy import text
 
 from synkra_civic.modules.audit.router import router as audit_router
 from synkra_civic.modules.identity.router import router as identity_router
+from synkra_civic.modules.platform.router import router as platform_router
 from synkra_civic.modules.tenancy.router import router as tenancy_router
 from synkra_civic.shared.config import Settings, get_settings
 from synkra_civic.shared.db import Database, TenantContextError, get_session
@@ -109,10 +111,20 @@ def create_app(
     app.include_router(identity_router)
     app.include_router(tenancy_router)
     app.include_router(audit_router)
+    app.include_router(platform_router)
     # Route inventory for the "every protected route has an authorization
     # check" test — newer FastAPI versions nest included routers, so the
     # test walks these explicit references instead of app.routes internals.
-    app.state.protected_routers = [identity_router, tenancy_router, audit_router]
+    app.state.protected_routers = [identity_router, tenancy_router, audit_router, platform_router]
+    # Separate connection for platform writes (tenant table is read-only for
+    # the tenant app role); None disables platform endpoints.
+    platform_url = settings.platform_database_url or os.getenv(
+        "MIGRATION_DATABASE_URL", settings.database_url
+    )
+    if platform_url:
+        platform_db = Database(Settings(database_url=platform_url))
+        platform_db.init()
+        app.state.platform_database = platform_db
 
     @app.exception_handler(TenantContextError)
     async def tenant_context_error_handler(
