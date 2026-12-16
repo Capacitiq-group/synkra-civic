@@ -58,7 +58,10 @@ class TestRolePasswordIsNeverWrittenByMigrations:
         url = _fresh_db(tmp_path_factory)
         _migrate(url)  # first upgrade: bare role, no password
 
-        assert asyncio.run(_scalar(url, "SELECT rolpassword FROM pg_authid WHERE rolname = :r", {"r": APP_ROLE})) is None
+        verifier = asyncio.run(
+            _scalar(url, "SELECT rolpassword FROM pg_authid WHERE rolname = :r", {"r": APP_ROLE})
+        )
+        assert verifier is None
 
         async def _set_password() -> None:
             engine = create_async_engine(url)

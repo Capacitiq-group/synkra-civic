@@ -9,6 +9,13 @@ import pytest
 import sqlalchemy as sa
 
 
+def _super_admin_headers(token_factory) -> dict:
+    token = token_factory(
+        sub=f"synkra-{uuid.uuid4().hex[:6]}", realm_roles=["synkra_super_admin"]
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
 @pytest.fixture(scope="session")
 async def provisioned(app_client, token_factory) -> dict:
     slug = f"prov-{uuid.uuid4().hex[:8]}"
@@ -44,9 +51,7 @@ async def test_two_tenants_provision_end_to_end(
             "name": "Second City",
             "admin_keycloak_subject": f"admin2-{uuid.uuid4().hex[:8]}",
         },
-        headers={
-            "Authorization": f"Bearer {token_factory(sub=f'synkra-{uuid.uuid4().hex[:6]}', realm_roles=['synkra_super_admin'])}"
-        },
+        headers=_super_admin_headers(token_factory),
     )
     assert second.status_code == 201
 
@@ -113,9 +118,7 @@ async def test_duplicate_slug_gets_409(
             "name": "Duplicate",
             "admin_keycloak_subject": "x",
         },
-        headers={
-            "Authorization": f"Bearer {token_factory(sub=f'synkra-{uuid.uuid4().hex[:6]}', realm_roles=['synkra_super_admin'])}"
-        },
+        headers=_super_admin_headers(token_factory),
     )
     assert response.status_code == 409
 
