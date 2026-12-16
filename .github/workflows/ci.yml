@@ -8,6 +8,20 @@ on:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: synkra
+          POSTGRES_PASSWORD: synkra_ci
+          POSTGRES_DB: synkra_civic
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U synkra -d synkra_civic"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -18,13 +32,25 @@ jobs:
       - name: Lint (ruff)
         run: uv run --project apps/backend ruff check apps/backend packages/shared-python
 
+      - name: Type check (mypy)
+        working-directory: apps/backend
+        run: uv run mypy
+
       - name: Tests (backend)
         working-directory: apps/backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://synkra:synkra_ci@localhost:5432/synkra_civic
         run: uv run pytest -q
 
       - name: Tests (shared-python)
         working-directory: packages/shared-python
         run: uv run pytest -q
+
+      - name: Dependency audit (pip-audit)
+        working-directory: apps/backend
+        run: |
+          uv export --no-dev --no-emit-project --no-hashes --format requirements-txt -o /tmp/req.txt
+          uv run --with pip-audit python -m pip_audit -r /tmp/req.txt --disable-pip --no-deps
 
   web:
     runs-on: ubuntu-latest
@@ -35,7 +61,7 @@ jobs:
         with:
           node-version: 22
 
-      - name: Lint + build every web app / JS package (placeholders for now)
+      - name: Lint + typecheck + build every web app / JS package
         run: |
           set -e
           found_manifest=false
@@ -44,8 +70,23 @@ jobs:
               found_manifest=true
               dir=$(dirname "$manifest")
               echo "::group::$dir"
-              (cd "$dir" && npm run --if-present lint && npm run --if-present build)
+              (cd "$dir" && npm run --if-present lint && npm run --if-present typecheck && npm run --if-present build)
               echo "::endgroup::"
             fi
           done
           [ "$found_manifest" = true ] || (echo "no web app manifests found" && exit 1)
+
+      - name: Dependency audit (pnpm audit, where lockfiles exist)
+        run: |
+          set -e
+          corepack enable
+          audited=false
+          for dir in apps/* packages/ui packages/api-client; do
+            if [ -f "$dir/pnpm-lock.yaml" ]; then
+              audited=true
+              echo "::group::$dir"
+              (cd "$dir" && pnpm audit --prod)
+              echo "::endgroup::"
+            fi
+          done
+          [ "$audited" = true ] && echo "lockfile audits complete" || echo "no pnpm lockfiles yet — audit skipped until web apps pin dependencies"

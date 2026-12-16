@@ -2,9 +2,10 @@
   "name": "@synkra/ui",
   "version": "0.1.0",
   "private": true,
-  "description": "Shared UI components for Synkra Civic web apps (placeholder — PR-001 structure only)",
+  "description": "Shared UI components for Synkra Civic web apps (placeholder \u2014 PR-001 structure only)",
   "scripts": {
     "lint": "echo 'placeholder: lint wired up in a later PR'",
-    "build": "echo 'placeholder: build wired up in a later PR'"
+    "build": "echo 'placeholder: build wired up in a later PR'",
+    "typecheck": "echo 'placeholder: typecheck wired up in a later PR'"
   }
 }

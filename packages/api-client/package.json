@@ -2,9 +2,10 @@
   "name": "@synkra/api-client",
   "version": "0.1.0",
   "private": true,
-  "description": "Generated TypeScript API client for the Synkra Civic backend (placeholder — PR-001 structure only)",
+  "description": "Generated TypeScript API client for the Synkra Civic backend (placeholder \u2014 PR-001 structure only)",
   "scripts": {
     "lint": "echo 'placeholder: lint wired up in a later PR'",
-    "build": "echo 'placeholder: build wired up in a later PR'"
+    "build": "echo 'placeholder: build wired up in a later PR'",
+    "typecheck": "echo 'placeholder: typecheck wired up in a later PR'"
   }
 }
